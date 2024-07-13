@@ -9,6 +9,7 @@ import { useGSAP } from "@gsap/react";
 import { TextPlugin } from "gsap/TextPlugin";
 import SideNav from "../component/SideNav";
 import handleSubmit from "../component/OutputDisplay";
+import handleVisual from "../component/VisualiseDisplay";
 
 const Homepage = () => {
   useGSAP(() => {
@@ -40,27 +41,45 @@ const Homepage = () => {
   const [humanMessage, setHumanMessage] = useState("");
   const messagesEndRef = useRef(null);
   const [showMessages, setShowMessages] = useState(false);
+  const [visualizedMessageIndex, setVisualizedMessageIndex] = useState(null);
+  // const [visualiseFlag, setVisualiseFlag] = useState(false);
+
+  const handleVisualiseClick = (index) => {
+    setVisualizedMessageIndex((prevIndex) =>
+      prevIndex === index ? null : index
+    );
+  };
+
+  const renderVisualization = async (message) => {
+    const visualizationData = await handleVisual({ question: humanMessage });
+    // Replace this with your actual visualization logic
+    return (
+      <div className="visualization">
+        Visualization for:{visualizationData} <br />
+      </div>
+    );
+  };
 
   const handleSend = async () => {
     if (humanMessage.trim()) {
       setShowMessages(true);
+      //set human message
       setMessages((prevMessages) => [
         ...prevMessages,
         { type: "user", text: humanMessage },
-        { type: "bot", text: "..." },
       ]);
-
-      setHumanMessage("");
-
+      setHumanMessage(""); //clear input field
+      //get bot response
       const response = await handleSubmit({ question: humanMessage });
 
-      setMessages((prevMessages) =>
-        prevMessages.map((message, index) =>
-          index === prevMessages.length - 1
-            ? { ...message, text: response }
-            : message
-        )
-      );
+      setMessages((prevMessages) => [
+        ...prevMessages,
+        { type: "bot", text: response },
+      ]);
+
+      //set bot message
+
+      console.log(messages);
     }
   };
 
@@ -99,15 +118,32 @@ const Homepage = () => {
                             : "justify-start"
                         } mb-2`}
                       >
-                        <div className="max-w-[50%]">
+                        <div className="max-w-[50%] min-w-[20%] ">
                           <div
-                            className={`p-3 m-6 rounded-lg ${
+                            className={`p-3 m-6 rounded-lg relative ${
                               message.type === "user"
                                 ? "bg-blue-500 text-white"
-                                : "bg-gray-200"
+                                : "bg-gray-200 "
                             }`}
                           >
                             {message.text}
+                            {message.type === "bot" &&
+                              message.text != "..." && (
+                                <>
+                                  <div className="mt-3 flex justify-end">
+                                    <button
+                                      className="bg-blue-500 text-white p-2 rounded-lg hover:bg-blue-600"
+                                      onClick={() =>
+                                        handleVisualiseClick(index)
+                                      }
+                                    >
+                                      Visualise
+                                    </button>
+                                  </div>
+                                  {visualizedMessageIndex === index &&
+                                    renderVisualization(message)}
+                                </>
+                              )}
                           </div>
                         </div>
                       </div>

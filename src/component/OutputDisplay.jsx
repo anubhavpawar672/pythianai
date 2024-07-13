@@ -4,7 +4,7 @@ const handleSubmit = async ({ question }) => {
  // Set loading to true when submitting
   try {
     const response = await axios.post(
-      "http://127.0.0.1:5000/",
+      "http://127.0.0.1:5000/answer",
       { prompt: question },
       {
         headers: {
