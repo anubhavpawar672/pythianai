@@ -296,7 +296,7 @@ def visualization(user):
 
 app = Flask(__name__)
 CORS(app)
-@app.route('/', methods=['POST'])
+@app.route('/answer', methods=['POST'])
 def index():
     try:
         data = request.get_json()
