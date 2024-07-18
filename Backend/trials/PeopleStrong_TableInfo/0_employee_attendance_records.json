@@ -1,0 +1,1 @@
+{"table_name": "employee_attendance_records", "table_summary": "This table contains records of employee attendance, including details such as employee ID, attendance date, assigned and actual punch times, work hours, overtime, shift details, and attendance status."}

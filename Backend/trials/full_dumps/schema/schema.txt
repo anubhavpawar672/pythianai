@@ -1,0 +1,116 @@
+-- public.attendance definition
+
+-- Drop table
+
+-- DROP TABLE public.attendance;
+
+CREATE TABLE public.attendance (
+	employee_id int4 NULL,
+	employee_code varchar NULL,
+	attendance_date timestamp NULL,
+	assigned_in_time int2 NULL,
+	assigned_out_time int2 NULL,
+	actual_punch_in_time int2 NULL,
+	actual_punch_out_time int2 NULL,
+	approved_punch_in_time int2 NULL,
+	approved_punch_out_time int2 NULL,
+	work_hours int2 NULL,
+	overtime_hours int2 NULL,
+	approved_overtime_hours int2 NULL,
+	shift_name varchar NULL,
+	attendance_status varchar NULL,
+	shift_code varchar NULL,
+	leave_type varchar NULL,
+	leavestatustypename varchar NULL,
+	in_time varchar NULL
+);
+
+
+-- public.employee definition
+
+-- Drop table
+
+-- DROP TABLE public.employee;
+
+CREATE TABLE public.employee (
+	employee_id int4 NULL,
+	user_id int4 NULL,
+	employee_code varchar NULL,
+	first_name varchar NULL,
+	middle_name varchar NULL,
+	last_name varchar NULL,
+	employee_name varchar NULL,
+	employment_status varchar NULL,
+	employment_type varchar NULL,
+	l1_manager_code varchar NULL,
+	l1_manager varchar NULL,
+	l2_manager_code varchar NULL,
+	l2_manager varchar NULL,
+	hr_manager_code varchar NULL,
+	hr_manager varchar NULL,
+	date_of_birth timestamp NULL,
+	date_of_joining timestamp NULL,
+	actual_lwd timestamp NULL,
+	gender varchar NULL,
+	marital_status varchar NULL,
+	grade varchar NULL,
+	band varchar NULL,
+	designation varchar NULL,
+	notice_period int4 NULL,
+	probation_period int4 NULL,
+	personal_email varchar NULL,
+	official_email varchar NULL,
+	mobile_number varchar NULL,
+	blood_group_type varchar NULL,
+	department varchar NULL,
+	worksite varchar NULL,
+	job_role varchar NULL,
+	leadership_level varchar NULL,
+	father_name varchar NULL,
+	date_of_marriage timestamp NULL,
+	confirmation_status varchar NULL,
+	religion_type varchar NULL,
+	nationality varchar NULL,
+	organizationid int4 NULL
+);
+CREATE INDEX idx_employee_employee_code ON public.employee USING btree (employee_code);
+CREATE INDEX idx_employee_employeeid ON public.employee USING btree (employee_id);
+CREATE INDEX idx_employee_hr_manager_code ON public.employee USING btree (hr_manager_code);
+CREATE INDEX idx_employee_l1_manager_code ON public.employee USING btree (l1_manager_code);
+CREATE INDEX idx_employee_l2_manager_code ON public.employee USING btree (l2_manager_code);
+
+-- public.learning definition
+
+-- Drop table
+
+-- DROP TABLE public.learning;
+
+CREATE TABLE public.learning (
+	employee_id int4 NULL,
+	employee_code varchar NULL,
+	course_status varchar NULL,
+	course_name varchar NULL,
+	course_completion_time timestamp NULL,
+	course_assigned_time timestamp NULL,
+	course_id int4 NULL
+);
+
+-- public.performance definition
+
+-- Drop table
+
+-- DROP TABLE public.performance;
+
+CREATE TABLE public.performance (
+	employee_id int4 NULL,
+	employee_code varchar NULL,
+	appraisal_cycle varchar NULL,
+	financial_year varchar NULL,
+	appraisal_status varchar NULL,
+	objective_key_result_okr_score float4 NULL,
+	performance_score float4 NULL,
+	hr_rating varchar NULL,
+	rating_date timestamp NULL
+);
+CREATE INDEX idx_performance_employeeid ON public.performance USING btree (employee_id);
+CREATE INDEX ix_altw_att ON public.performance USING btree (employee_id);
