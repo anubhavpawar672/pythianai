@@ -1,6 +1,7 @@
-from flask import Flask, jsonify, request,send_file
+from flask import Flask, jsonify, request, send_file
 import subprocess
 from flask_cors import CORS
+from chat import PeopleStrongDataAnalyzer
 
 from llama_index.core.objects import (
     SQLTableNodeMapping,
@@ -32,7 +33,7 @@ from llama_index.core.prompts.default_prompts import DEFAULT_TEXT_TO_SQL_PROMPT
 from llama_index.core import PromptTemplate
 from llama_index.core.query_pipeline import FnComponent
 from llama_index.core.llms import ChatResponse
-from typing import Dict,Any
+from typing import Dict, Any
 
 from sqlalchemy.sql.expression import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -45,6 +46,7 @@ from llama_index.core.query_pipeline import (
 
 tableinfo_dir = "PeopleStrong_TableInfo"
 
+
 class TableInfo(BaseModel):
     """Information regarding a structured table."""
 
@@ -54,7 +56,8 @@ class TableInfo(BaseModel):
     table_summary: str = Field(
         ..., description="short, concise summary/caption of the table"
     )
-    
+
+
 def _get_tableinfo_with_index(idx: int) -> str:
     results_gen = Path(tableinfo_dir).glob(f"{idx}_*")
     results_list = list(results_gen)
@@ -64,9 +67,8 @@ def _get_tableinfo_with_index(idx: int) -> str:
         path = results_list[0]
         return TableInfo.parse_file(path)
     else:
-        raise ValueError(
-            f"More than one file matching index: {list(results_gen)}"
-        )
+        raise ValueError(f"More than one file matching index: {list(results_gen)}")
+
 
 # Initialize an empty list to store table information
 table_infos = []
@@ -111,7 +113,6 @@ obj_index = ObjectIndex.from_objects(
 obj_retriever = obj_index.as_retriever(similarity_top_k=3)
 
 
-
 sql_retriever = SQLRetriever(sql_database)
 
 
@@ -119,9 +120,7 @@ def get_table_context_str(table_schema_objs: List[SQLTableSchema]):
     """Get table context string."""
     context_strs = []
     for table_schema_obj in table_schema_objs:
-        table_info = sql_database.get_single_table_info(
-            table_schema_obj.table_name
-        )
+        table_info = sql_database.get_single_table_info(table_schema_obj.table_name)
         if table_schema_obj.context_str:
             table_opt_context = " The table description is: "
             table_opt_context += table_schema_obj.context_str
@@ -134,9 +133,8 @@ def get_table_context_str(table_schema_objs: List[SQLTableSchema]):
 table_parser_component = FnComponent(fn=get_table_context_str)
 
 
-
 def export_to_csv(sql_query):
-    conn=sql.connect('ps.db')
+    conn = sql.connect("ps.db")
     cursor = conn.cursor()
     cursor.execute(str(sql_query))
     with open("output.csv", "w") as csv_file:
@@ -146,53 +144,62 @@ def export_to_csv(sql_query):
         csv_writer.writerows(cursor)
 
 
-
 def parse_response_to_sql(response: ChatResponse) -> Dict[str, str]:
     """Parse response to SQL."""
     content = response.message.content
     print("Raw response:", content)
-    
+
     # Find the SQL query
     sql_query_start = content.find("SQLQuery:")
     sql_query_end = content.find("SQLResult:")
-    
+
     if sql_query_start != -1 and sql_query_end != -1:
         sql_query = content[sql_query_start:sql_query_end]
     elif sql_query_start != -1:
         sql_query = content[sql_query_start:]
     else:
         raise ValueError("No SQL query found in the response")
-    
+
     # Clean up the SQL query
     sql_query = sql_query.replace("SQLQuery:", "").strip()
     sql_query = sql_query.strip("```sql").strip("```").strip()
-    
+
     print("Parsed SQL query:", sql_query)
     return {"sql_query": sql_query, "full_response": content}
 
+
 sql_parser_component = FnComponent(fn=parse_response_to_sql)
 
-text2sql_prompt = DEFAULT_TEXT_TO_SQL_PROMPT.partial_format(
-    dialect=engine.dialect.name
-)
+text2sql_prompt = DEFAULT_TEXT_TO_SQL_PROMPT.partial_format(dialect=engine.dialect.name)
+
 
 def execute_sql_and_save_csv(input_dict: Dict[str, str]) -> Dict[str, Any]:
-    sql_query = input_dict['sql_query']
+    sql_query = input_dict["sql_query"]
     csv_path = "output.csv"
     try:
         with engine.connect() as connection:
             result = connection.execute(text(sql_query))
             results = result.fetchall()
-        
-        with open(csv_path, "w", newline='') as csv_file:
+
+        with open(csv_path, "w", newline="") as csv_file:
             csv_writer = csv.writer(csv_file)
             csv_writer.writerow([col for col in result.keys()])
             csv_writer.writerows(results)
-        
-        return {"csv_path": csv_path, "sql_results": results, "full_response": input_dict['full_response']}
+
+        return {
+            "csv_path": csv_path,
+            "sql_results": results,
+            "full_response": input_dict["full_response"],
+        }
     except SQLAlchemyError as e:
         print(f"An error occurred: {e}")
-        return {"csv_path": None, "sql_results": None, "error": str(e), "full_response": input_dict['full_response']}
+        return {
+            "csv_path": None,
+            "sql_results": None,
+            "error": str(e),
+            "full_response": input_dict["full_response"],
+        }
+
 
 sql_executor_component = FnComponent(fn=execute_sql_and_save_csv)
 response_synthesis_prompt_str = (
@@ -223,23 +230,13 @@ qp = QP(
     verbose=True,
 )
 
-qp.add_chain(
-    ["input", "table_retriever", "table_output_parser"]
-)
+qp.add_chain(["input", "table_retriever", "table_output_parser"])
 qp.add_link("input", "text2sql_prompt", dest_key="query_str")
 qp.add_link("table_output_parser", "text2sql_prompt", dest_key="schema")
-qp.add_chain(
-    ["text2sql_prompt", "text2sql_llm", "sql_output_parser", "sql_executor"]
-)
-qp.add_link(
-    "sql_executor", "response_synthesis_prompt", dest_key="full_response"
-)
-qp.add_link(
-    "sql_executor", "response_synthesis_prompt", dest_key="csv_path"
-)
-qp.add_link(
-    "sql_executor", "response_synthesis_prompt", dest_key="sql_results"
-)
+qp.add_chain(["text2sql_prompt", "text2sql_llm", "sql_output_parser", "sql_executor"])
+qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="full_response")
+qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="csv_path")
+qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="sql_results")
 qp.add_link("input", "response_synthesis_prompt", dest_key="query_str")
 qp.add_link("response_synthesis_prompt", "response_synthesis_llm")
 
@@ -253,7 +250,6 @@ query_preamble = (
     " - Find out the department that the employee is in. Then look for the courses being done by other employees from the same department and recommend those courses. \n"
     " - Look at the `courseTag` for the courses already done by the employee. Then recommend other courses which have the same tag.\n"
     "Any of these approaches will be useful while recommending courses and you MUST execute all the queries and provide the actual course names that the employee should do. Do not give example course names. You MUST execute the query and then return the results as the recommended course names.\n"
-    
     "The status of all courses is provided in the `course_status` column of the `employee_course_progress` table.\n"
     "For course names, please use regular expressions to do partial matches and be sure to remove whitespace as well as ignore case. Do the same for course status too.You must use the `LIKE` operator while building these queries along with wildcard.\n"
     "If the query is about performance in general and not any specific employee, you MUST aggregate by departments while evaluating performance. These queries could be about how the organization is performing or levelling up or could also be about a specific department. IMPORTANTLY, consider only the `performance_score` to assess performance and `performance_score` exists only in the `employee_performance_reviews` table..\n"
@@ -272,75 +268,83 @@ from llama_index.agent.openai import OpenAIAssistantAgent
 
 
 def visualization(user):
-    lida = Manager() # palm, cohere ..
+    lida = Manager()  # palm, cohere ..
     summary = lida.summarize("output.csv")
-    goals = lida.goals(summary, n=5) # generate goals
+    goals = lida.goals(summary, n=5)  # generate goals
 
     agent = OpenAIAssistantAgent.from_new(
         name="Goal decider",
         instructions="""I already have the data. You just need to choose the goal whose visualization would ideally be the best way to depict 
         the answer to the question and then give only the corresponding index number. Do not modify the goals. Just give me an index number
         of whichever goal is the closest. Dont say anything else just give me a serial number as output.""",
-        instructions_prefix = f"You have the following options for choosing as a goal: \n{goals}",model="gpt-4o"
+        instructions_prefix=f"You have the following options for choosing as a goal: \n{goals}",
+        model="gpt-4o",
     )
 
-    index = agent.chat(f"This is the question: {user}. You have to to give an index number of the goal which is simply better than others. the output format: a single integer and nothing else.")
+    index = agent.chat(
+        f"This is the question: {user}. You have to to give an index number of the goal which is simply better than others. the output format: a single integer and nothing else."
+    )
 
-    charts = lida.visualize(summary=summary, goal=goals[int(str(index))], library = 'matplotlib')
-    instructions = ["dont let labels overlap and make the entire graph have dimensions 300 by 300"]
-    charts = lida.edit(code = charts[0].code, summary=summary, instructions=instructions)
-    
+    charts = lida.visualize(
+        summary=summary, goal=goals[int(str(index))], library="matplotlib"
+    )
+    instructions = [
+        "dont let labels overlap and make the entire graph have dimensions 300 by 300"
+    ]
+    charts = lida.edit(code=charts[0].code, summary=summary, instructions=instructions)
+
     return charts[0]
-
 
 
 app = Flask(__name__)
 CORS(app)
-@app.route('/answer', methods=['POST'])
+
+
+@app.route("/answer", methods=["POST"])
 def index():
     try:
         data = request.get_json()
-        
+
         # Print received data for debugging
         print("Received data:", data)
         print("Type of data:", type(data))
-        
-        if 'prompt' in data:
-            prompt = data['prompt']
+        analyze = PeopleStrongDataAnalyzer()
+        if "prompt" in data:
+            prompt = data["prompt"]
             # Process the prompt using your query processor module (qp)
-            response = qp.run(
-                query=f"{query_preamble} {prompt}"
-            )
+            response = analyze.predict(prompt)
             return str(response).strip("assistant:")
         else:
-            return jsonify({'error': 'Prompt not provided'}), 400
+            return jsonify({"error": "Prompt not provided"}), 400
     except KeyError as ke:
-        return jsonify({'error': f'Missing key in request: {str(ke)}'}), 400
+        return jsonify({"error": f"Missing key in request: {str(ke)}"}), 400
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
-    
-@app.route('/visualize', methods=['POST'])
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/visualize", methods=["POST"])
 def visualise():
     try:
         data = request.get_json()
-        
+
         # Print received data for debugging
         print("Received data:", data)
         print("Type of data:", type(data))
-        
-        if 'prompt' in data:
-            prompt = data['prompt']
-            prompting=f"""Visualize this data for me. This data was achieved from the query 
+
+        if "prompt" in data:
+            prompt = data["prompt"]
+            prompting = f"""Visualize this data for me. This data was achieved from the query 
             {prompt}
             . Visualize it into a meaningful format so I can extract valuable insights from it."""
-            visualization(prompting).savefig('output.png')
-            return send_file('./output.png', mimetype='image/png')
+            visualization(prompting).savefig("output.png")
+            return send_file("./output.png", mimetype="image/png")
         else:
-            return jsonify({'error': 'Prompt not provided'}), 400
+            return jsonify({"error": "Prompt not provided"}), 400
     except KeyError as ke:
-        return jsonify({'error': f'Missing key in request: {str(ke)}'}), 400
+        return jsonify({"error": f"Missing key in request: {str(ke)}"}), 400
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({"error": str(e)}), 500
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     app.run(debug=True)
