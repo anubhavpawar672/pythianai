@@ -4,6 +4,8 @@ import os
 from flask import Flask, jsonify, request, send_file
 import subprocess
 from flask_cors import CORS
+import sqlite3 as sql
+import csv
 import matplotlib
 
 matplotlib.use("Agg")
@@ -90,22 +92,6 @@ class PeopleStrongDataAnalyzer:
         )
         self.obj_retriever = self.obj_index.as_retriever(similarity_top_k=3)
 
-    def setup_csv_storage_component(self):
-        def csv_storage_fn(sql_result):
-            df = pd.DataFrame(sql_result)
-            df.to_csv("output.csv", index=False)
-            return sql_result  # Pass through the original result for further processing
-            conn=sql.connect('ps.db')
-            cursor = conn.cursor()
-            cursor.execute(str(sql_query))
-            with open("output.csv", "w") as csv_file:
-                csv_writer = csv.writer(csv_file, delimiter=",")
-                print([i[0] for i in cursor.description])
-                csv_writer.writerow([i[0] for i in cursor.description])
-                csv_writer.writerows(cursor)
-
-        return FnComponent(fn=csv_storage_fn)
-
     def setup_query_pipeline(self):
         # Setup for query pipeline components
         self.sql_retriever = SQLRetriever(self.sql_database)
@@ -125,7 +111,6 @@ class PeopleStrongDataAnalyzer:
         )
         response_synthesis_prompt = PromptTemplate(response_synthesis_prompt_str)
         llm = OpenAI(model="gpt-4", temperature=0.1)
-        csv_storage_component = self.setup_csv_storage_component()
 
         self.qp = QP(
             modules={
@@ -136,7 +121,6 @@ class PeopleStrongDataAnalyzer:
                 "text2sql_llm": llm,
                 "sql_output_parser": self.sql_parser_component,
                 "sql_retriever": self.sql_retriever,
-                "csv_storage": csv_storage_component,  # store csv
                 "response_synthesis_prompt": response_synthesis_prompt,
                 "response_synthesis_llm": llm,
             },
@@ -154,14 +138,7 @@ class PeopleStrongDataAnalyzer:
             "sql_output_parser", "response_synthesis_prompt", dest_key="sql_query"
         )
         self.qp.add_link(
-            "sql_retriever",
-            "csv_storage",
-            dest_key="sql_result",  # Route SQL result to CSV storage
-        )
-        self.qp.add_link(
-            "csv_storage",
-            "response_synthesis_prompt",
-            dest_key="context_str",  # Pass stored result to synthesis prompt
+            "sql_retriever", "response_synthesis_prompt", dest_key="context_str"
         )
         self.qp.add_link("input", "response_synthesis_prompt", dest_key="query_str")
         self.qp.add_link("response_synthesis_prompt", "response_synthesis_llm")
@@ -181,6 +158,16 @@ class PeopleStrongDataAnalyzer:
             context_strs.append(table_info)
         return "\n\n".join(context_strs)
 
+    def csv_storage_fn(self, query):
+        conn = sql.connect("ps.db")
+        cursor = conn.cursor()
+        cursor.execute(str(query))
+        with open("output.csv", "w") as csv_file:
+            csv_writer = csv.writer(csv_file, delimiter=",")
+            print([i[0] for i in cursor.description])
+            csv_writer.writerow([i[0] for i in cursor.description])
+            csv_writer.writerows(cursor)
+
     def parse_response_to_sql(self, response: ChatResponse) -> str:
         """Parse response to SQL."""
         response = response.message.content
@@ -191,10 +178,11 @@ class PeopleStrongDataAnalyzer:
             if response.startswith("SQLQuery:"):
                 response = response[len("SQLQuery:") :]
         sql_result_start = response.find("SQLResult:")
-        print(response[:sql_result_start])
         if sql_result_start != -1:
             response = response[:sql_result_start]
-        return response.strip().strip("```").strip()
+        query = response.strip().strip("```").strip()
+        self.csv_storage_fn(query)
+        return query
 
     def predict(self, query):
 
@@ -222,7 +210,9 @@ class PeopleStrongDataAnalyzer:
         return str(response).strip("assistant:")
 
 
-# Flask app setup
+
 if __name__ == "__main__":
     analyze = PeopleStrongDataAnalyzer()
-    print(analyze.predict("Which employees have their marriage anniversary this month?"))
+    print(
+        analyze.predict("Which employees have their marriage anniversary this month?")
+    )
