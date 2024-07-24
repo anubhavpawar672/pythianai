@@ -187,28 +187,22 @@ class PeopleStrongDataAnalyzer:
     def predict(self, query):
 
         query_preamble = (
-            "All employees are uniquely identified by the field `employee_id` which exists in all tables except `courses_description`.\n"
-            "They belong to different departments which is available in the field `department` given in the `employee_data_summary` table. \n"
-            "They also perform different duties as mentioned in the field `job_role` in the same table.\n"
             "Most SQL join queries can be done using the `employee_id` field. For queries pertaining to employees by name, find out their `employee_id` and then use this id to filter any other table as required.\n"
-            "Also, all courses are identified by the field `course_id` or `courseid`. Use the `courses_description` table only if you want to recommend courses. While recommending courses, you can follow the following logic:\n"
+            "In case there are multiple SQL queries needed to answer the user's question, you MUST use CTEs (Common Table Expressions).\n"
+            "All courses are identified by the field `course_id` While recommending courses, you can follow the following logic:\n"
             " - Find out the department that the employee is in. Then look for the courses being done by other employees from the same department and recommend those courses. \n"
-            " - Look at the `courseTag` for the courses already done by the employee. Then recommend other courses which have the same tag.\n"
-            "Any of these approaches will be useful while recommending courses and you MUST execute all the queries and provide the actual course names that the employee should do. Do not give example course names. You MUST execute the query and then return the results as the recommended course names.\n"
             "The status of all courses is provided in the `course_status` column of the `employee_course_progress` table.\n"
             "For course names, please use regular expressions to do partial matches and be sure to remove whitespace as well as ignore case. Do the same for course status too.You must use the `LIKE` operator while building these queries along with wildcard.\n"
-            "If the query is about performance in general and not any specific employee, you MUST aggregate by departments while evaluating performance. These queries could be about how the organization is performing or levelling up or could also be about a specific department. IMPORTANTLY, consider only the `performance_score` to assess performance and `performance_score` exists only in the `employee_performance_reviews` table..\n"
+            "If the query is about performance in general and not any specific employee, you MUST aggregate by `department` while evaluating performance. These queries could be about how the organization is performing or levelling up or could also be about a specific department. IMPORTANTLY, consider only the `performance_score` to assess performance and `performance_score` exists only in the `employee_performance_reviews` table.\n"
             "In such queries, start off by firstly finding out all the employee IDs in a particular department. Then filter for `performance_score` for each of these individuals. Then repeat this for each department.\n"
             "Also you MUST not equate performance to course completion. Courses being completed have no effect on the performance of the employees.\n"
-            "If any additional queries need to be run, please do so without exceeding the context length of the LLM. In case you think that the length will be exceeded, please break down the query into smaller bits and then combine the results at the end. You MUST run all possible queries and always return the results of running the queries.\n "
-            "For SQL queries resturn as SQLQuery and SQLResult\n"
-            "Based on this information, please answer this query: "
+            "You will not make up any answers, assume or hallucinate. If you are unable to find an answer, say so.\n"
+            "Based on this information, please answer this query: "
         )
 
         full_query = f"{query_preamble}{query}"
         response = self.qp.run(query=full_query)
         return str(response).strip("assistant:")
-
 
 
 if __name__ == "__main__":

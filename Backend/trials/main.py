@@ -2,37 +2,8 @@ from flask import Flask, jsonify, request, send_file
 import subprocess
 from flask_cors import CORS
 from chat import PeopleStrongDataAnalyzer
-from lida import Manager, llm
+from lida import Manager
 from llama_index.agent.openai import OpenAIAssistantAgent
-
-
-import os
-import json
-import pandas as pd
-from pathlib import Path
-from llama_index.core.bridge.pydantic import BaseModel, Field
-from llama_index.llms.openai import OpenAI
-from llama_index.core.retrievers import SQLRetriever
-from typing import List
-from llama_index.core.query_pipeline import FnComponent
-import sqlite3 as sql
-import csv
-
-from llama_index.core.prompts.default_prompts import DEFAULT_TEXT_TO_SQL_PROMPT
-from llama_index.core import PromptTemplate
-from llama_index.core.query_pipeline import FnComponent
-from llama_index.core.llms import ChatResponse
-from typing import Dict, Any
-
-from sqlalchemy.sql.expression import text
-from sqlalchemy.exc import SQLAlchemyError
-from llama_index.core.query_pipeline import (
-    QueryPipeline as QP,
-    Link,
-    InputComponent,
-    CustomQueryComponent,
-)
-
 
 
 def visualization(user):
