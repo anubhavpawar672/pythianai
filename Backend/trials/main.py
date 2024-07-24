@@ -2,21 +2,10 @@ from flask import Flask, jsonify, request, send_file
 import subprocess
 from flask_cors import CORS
 from chat import PeopleStrongDataAnalyzer
+from lida import Manager, llm
+from llama_index.agent.openai import OpenAIAssistantAgent
 
-from llama_index.core.objects import (
-    SQLTableNodeMapping,
-    ObjectIndex,
-    SQLTableSchema,
-)
-from llama_index.core import SQLDatabase, VectorStoreIndex
-from sqlalchemy import create_engine, MetaData
-from llama_index.core.objects import (
-    SQLTableNodeMapping,
-    ObjectIndex,
-    SQLTableSchema,
-)
-from llama_index.core import SQLDatabase, VectorStoreIndex
-from sqlalchemy import create_engine, MetaData
+
 import os
 import json
 import pandas as pd
@@ -44,227 +33,6 @@ from llama_index.core.query_pipeline import (
     CustomQueryComponent,
 )
 
-tableinfo_dir = "PeopleStrong_TableInfo"
-
-
-class TableInfo(BaseModel):
-    """Information regarding a structured table."""
-
-    table_name: str = Field(
-        ..., description="table name (must be underscores and NO spaces)"
-    )
-    table_summary: str = Field(
-        ..., description="short, concise summary/caption of the table"
-    )
-
-
-def _get_tableinfo_with_index(idx: int) -> str:
-    results_gen = Path(tableinfo_dir).glob(f"{idx}_*")
-    results_list = list(results_gen)
-    if len(results_list) == 0:
-        return None
-    elif len(results_list) == 1:
-        path = results_list[0]
-        return TableInfo.parse_file(path)
-    else:
-        raise ValueError(f"More than one file matching index: {list(results_gen)}")
-
-
-# Initialize an empty list to store table information
-table_infos = []
-
-for idx in range(4):
-    table_info = _get_tableinfo_with_index(idx)
-    if table_info is not None:
-        table_infos.append(table_info)
-
-engine = create_engine("sqlite:///ps.db")
-metadata_obj = MetaData()
-sql_database = SQLDatabase(engine)
-
-table_node_mapping = SQLTableNodeMapping(sql_database)
-table_schema_objs = [
-    SQLTableSchema(table_name=t.table_name, context_str=t.table_summary)
-    for t in table_infos
-]  # add a SQLTableSchema for each table
-
-obj_index = ObjectIndex.from_objects(
-    table_schema_objs,
-    table_node_mapping,
-    VectorStoreIndex,
-)
-obj_retriever = obj_index.as_retriever(similarity_top_k=3)
-
-engine = create_engine("sqlite:///ps.db")
-metadata_obj = MetaData()
-sql_database = SQLDatabase(engine)
-
-table_node_mapping = SQLTableNodeMapping(sql_database)
-table_schema_objs = [
-    SQLTableSchema(table_name=t.table_name, context_str=t.table_summary)
-    for t in table_infos
-]  # add a SQLTableSchema for each table
-
-obj_index = ObjectIndex.from_objects(
-    table_schema_objs,
-    table_node_mapping,
-    VectorStoreIndex,
-)
-obj_retriever = obj_index.as_retriever(similarity_top_k=3)
-
-
-sql_retriever = SQLRetriever(sql_database)
-
-
-def get_table_context_str(table_schema_objs: List[SQLTableSchema]):
-    """Get table context string."""
-    context_strs = []
-    for table_schema_obj in table_schema_objs:
-        table_info = sql_database.get_single_table_info(table_schema_obj.table_name)
-        if table_schema_obj.context_str:
-            table_opt_context = " The table description is: "
-            table_opt_context += table_schema_obj.context_str
-            table_info += table_opt_context
-
-        context_strs.append(table_info)
-    return "\n\n".join(context_strs)
-
-
-table_parser_component = FnComponent(fn=get_table_context_str)
-
-
-def export_to_csv(sql_query):
-    conn = sql.connect("ps.db")
-    cursor = conn.cursor()
-    cursor.execute(str(sql_query))
-    with open("output.csv", "w") as csv_file:
-        csv_writer = csv.writer(csv_file, delimiter=",")
-        print([i[0] for i in cursor.description])
-        csv_writer.writerow([i[0] for i in cursor.description])
-        csv_writer.writerows(cursor)
-
-
-def parse_response_to_sql(response: ChatResponse) -> Dict[str, str]:
-    """Parse response to SQL."""
-    content = response.message.content
-    print("Raw response:", content)
-
-    # Find the SQL query
-    sql_query_start = content.find("SQLQuery:")
-    sql_query_end = content.find("SQLResult:")
-
-    if sql_query_start != -1 and sql_query_end != -1:
-        sql_query = content[sql_query_start:sql_query_end]
-    elif sql_query_start != -1:
-        sql_query = content[sql_query_start:]
-    else:
-        raise ValueError("No SQL query found in the response")
-
-    # Clean up the SQL query
-    sql_query = sql_query.replace("SQLQuery:", "").strip()
-    sql_query = sql_query.strip("```sql").strip("```").strip()
-
-    print("Parsed SQL query:", sql_query)
-    return {"sql_query": sql_query, "full_response": content}
-
-
-sql_parser_component = FnComponent(fn=parse_response_to_sql)
-
-text2sql_prompt = DEFAULT_TEXT_TO_SQL_PROMPT.partial_format(dialect=engine.dialect.name)
-
-
-def execute_sql_and_save_csv(input_dict: Dict[str, str]) -> Dict[str, Any]:
-    sql_query = input_dict["sql_query"]
-    csv_path = "output.csv"
-    try:
-        with engine.connect() as connection:
-            result = connection.execute(text(sql_query))
-            results = result.fetchall()
-
-        with open(csv_path, "w", newline="") as csv_file:
-            csv_writer = csv.writer(csv_file)
-            csv_writer.writerow([col for col in result.keys()])
-            csv_writer.writerows(results)
-
-        return {
-            "csv_path": csv_path,
-            "sql_results": results,
-            "full_response": input_dict["full_response"],
-        }
-    except SQLAlchemyError as e:
-        print(f"An error occurred: {e}")
-        return {
-            "csv_path": None,
-            "sql_results": None,
-            "error": str(e),
-            "full_response": input_dict["full_response"],
-        }
-
-
-sql_executor_component = FnComponent(fn=execute_sql_and_save_csv)
-response_synthesis_prompt_str = (
-    "Given an input question, synthesize a response from the query results.\n"
-    "Query: {query_str}\n"
-    "Full Response: {full_response}\n"
-    "SQL Results: {sql_results}\n"
-    "CSV File Path: {csv_path}\n"
-    "Response: "
-)
-response_synthesis_prompt = PromptTemplate(
-    response_synthesis_prompt_str,
-)
-llm = OpenAI(model="gpt-4o")
-
-qp = QP(
-    modules={
-        "input": InputComponent(),
-        "table_retriever": obj_retriever,
-        "table_output_parser": table_parser_component,
-        "text2sql_prompt": text2sql_prompt,
-        "text2sql_llm": llm,
-        "sql_output_parser": sql_parser_component,
-        "sql_executor": sql_executor_component,
-        "response_synthesis_prompt": response_synthesis_prompt,
-        "response_synthesis_llm": llm,
-    },
-    verbose=True,
-)
-
-qp.add_chain(["input", "table_retriever", "table_output_parser"])
-qp.add_link("input", "text2sql_prompt", dest_key="query_str")
-qp.add_link("table_output_parser", "text2sql_prompt", dest_key="schema")
-qp.add_chain(["text2sql_prompt", "text2sql_llm", "sql_output_parser", "sql_executor"])
-qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="full_response")
-qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="csv_path")
-qp.add_link("sql_executor", "response_synthesis_prompt", dest_key="sql_results")
-qp.add_link("input", "response_synthesis_prompt", dest_key="query_str")
-qp.add_link("response_synthesis_prompt", "response_synthesis_llm")
-
-
-query_preamble = (
-    "All employees are uniquely identified by the field `employee_id` which exists in all tables except `courses_description`.\n"
-    "They belong to different departments which is available in the field `department` given in the `employee_data_summary` table. \n"
-    "They also perform different duties as mentioned in the field `job_role` in the same table.\n"
-    "Most SQL join queries can be done using the `employee_id` field. For queries pertaining to employees by name, find out their `employee_id` and then use this id to filter any other table as required.\n"
-    "Also, all courses are identified by the field `course_id` or `courseid`. Use the `courses_description` table only if you want to recommend courses. While recommending courses, you can follow the following logic:\n"
-    " - Find out the department that the employee is in. Then look for the courses being done by other employees from the same department and recommend those courses. \n"
-    " - Look at the `courseTag` for the courses already done by the employee. Then recommend other courses which have the same tag.\n"
-    "Any of these approaches will be useful while recommending courses and you MUST execute all the queries and provide the actual course names that the employee should do. Do not give example course names. You MUST execute the query and then return the results as the recommended course names.\n"
-    "The status of all courses is provided in the `course_status` column of the `employee_course_progress` table.\n"
-    "For course names, please use regular expressions to do partial matches and be sure to remove whitespace as well as ignore case. Do the same for course status too.You must use the `LIKE` operator while building these queries along with wildcard.\n"
-    "If the query is about performance in general and not any specific employee, you MUST aggregate by departments while evaluating performance. These queries could be about how the organization is performing or levelling up or could also be about a specific department. IMPORTANTLY, consider only the `performance_score` to assess performance and `performance_score` exists only in the `employee_performance_reviews` table..\n"
-    "In such queries, start off by firstly finding out all the employee IDs in a particular department. Then filter for `performance_score` for each of these individuals. Then repeat this for each department.\n"
-    "Also you MUST not equate performance to course completion. Courses being completed have no effect on the performance of the employees.\n"
-    "If any additional queries need to be run, please do so without exceeding the context length of the LLM. In case you think that the length will be exceeded, please break down the query into smaller bits and then combine the results at the end. You MUST run all possible queries and always return the results of running the queries.\n "
-    "Based on this information, please answer this query: "
-)
-
-from lida import Manager, llm
-from llama_index.agent.openai import OpenAIAssistantAgent
-
-
-from lida import Manager, llm
-from llama_index.agent.openai import OpenAIAssistantAgent
 
 
 def visualization(user):
@@ -329,10 +97,10 @@ def visualise():
 
         # Print received data for debugging
         print("Received data:", data)
-        print("Type of data:", type(data))
-
+        print("Type of data:", type(data["prompt"]))
         if "prompt" in data:
             prompt = data["prompt"]
+            print("hi this is the response step")
             prompting = f"""Visualize this data for me. This data was achieved from the query 
             {prompt}
             . Visualize it into a meaningful format so I can extract valuable insights from it."""
