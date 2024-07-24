@@ -44,16 +44,14 @@ class PeopleStrongDataAnalyzer:
         self.setup_environment()
         self.setup_database()
         self.setup_query_pipeline()
-        
 
     def setup_environment(self):
         self.table_infos = []
         self.tableinfo_dir = "PeopleStrong_TableInfo"
         # os.makedirs(self.tableinfo_dir, exist_ok=True)
 
-
     def _get_tableinfo_with_index(self, idx: int) -> str:
-        tableinfo_dir = r"Backend\trials\PeopleStrong_TableInfo"
+        tableinfo_dir = r"PeopleStrong_TableInfo"
         results_gen = Path(tableinfo_dir).glob(f"{idx}_*")
         results_list = list(results_gen)
         # print("Results list:", results_list)
@@ -64,20 +62,18 @@ class PeopleStrongDataAnalyzer:
             return TableInfo.parse_file(path)
         else:
             raise ValueError(f"More than one file matching index: {list(results_gen)}")
-        
+
     def generate_table_info(self):
-        
+
         for idx in range(5):
             table_info = self._get_tableinfo_with_index(idx)
-            
+
             if table_info is not None:
                 self.table_infos.append(table_info)
         # print("Table infos:", self.table_infos)
 
-   
-
     def setup_database(self):
-        self.engine = create_engine("sqlite:///Backend/trials/ps.db")
+        self.engine = create_engine("sqlite:///ps.db")
         self.metadata_obj = MetaData()
         self.sql_database = SQLDatabase(self.engine)
         self.generate_table_info()
@@ -93,6 +89,22 @@ class PeopleStrongDataAnalyzer:
             VectorStoreIndex,
         )
         self.obj_retriever = self.obj_index.as_retriever(similarity_top_k=3)
+
+    def setup_csv_storage_component(self):
+        def csv_storage_fn(sql_result):
+            df = pd.DataFrame(sql_result)
+            df.to_csv("output.csv", index=False)
+            return sql_result  # Pass through the original result for further processing
+            conn=sql.connect('ps.db')
+            cursor = conn.cursor()
+            cursor.execute(str(sql_query))
+            with open("output.csv", "w") as csv_file:
+                csv_writer = csv.writer(csv_file, delimiter=",")
+                print([i[0] for i in cursor.description])
+                csv_writer.writerow([i[0] for i in cursor.description])
+                csv_writer.writerows(cursor)
+
+        return FnComponent(fn=csv_storage_fn)
 
     def setup_query_pipeline(self):
         # Setup for query pipeline components
@@ -112,7 +124,8 @@ class PeopleStrongDataAnalyzer:
             "Response: "
         )
         response_synthesis_prompt = PromptTemplate(response_synthesis_prompt_str)
-        llm = OpenAI(model="gpt-4o")
+        llm = OpenAI(model="gpt-4", temperature=0.1)
+        csv_storage_component = self.setup_csv_storage_component()
 
         self.qp = QP(
             modules={
@@ -123,6 +136,7 @@ class PeopleStrongDataAnalyzer:
                 "text2sql_llm": llm,
                 "sql_output_parser": self.sql_parser_component,
                 "sql_retriever": self.sql_retriever,
+                "csv_storage": csv_storage_component,  # store csv
                 "response_synthesis_prompt": response_synthesis_prompt,
                 "response_synthesis_llm": llm,
             },
@@ -140,7 +154,14 @@ class PeopleStrongDataAnalyzer:
             "sql_output_parser", "response_synthesis_prompt", dest_key="sql_query"
         )
         self.qp.add_link(
-            "sql_retriever", "response_synthesis_prompt", dest_key="context_str"
+            "sql_retriever",
+            "csv_storage",
+            dest_key="sql_result",  # Route SQL result to CSV storage
+        )
+        self.qp.add_link(
+            "csv_storage",
+            "response_synthesis_prompt",
+            dest_key="context_str",  # Pass stored result to synthesis prompt
         )
         self.qp.add_link("input", "response_synthesis_prompt", dest_key="query_str")
         self.qp.add_link("response_synthesis_prompt", "response_synthesis_llm")
@@ -162,30 +183,21 @@ class PeopleStrongDataAnalyzer:
 
     def parse_response_to_sql(self, response: ChatResponse) -> str:
         """Parse response to SQL."""
-        content = response.message.content
-        print("Raw response:", content)
-
-        # Find the SQL query
-        sql_query_start = content.find("SQLQuery:")
-        sql_query_end = content.find("SQLResult:")
-
-        if sql_query_start != -1 and sql_query_end != -1:
-            sql_query = content[sql_query_start:sql_query_end]
-        elif sql_query_start != -1:
-            sql_query = content[sql_query_start:]
-        else:
-            raise ValueError("No SQL query found in the response")
-
-        # Clean up the SQL query
-        sql_query = sql_query.replace("SQLQuery:", "").strip()
-        sql_query = sql_query.strip("```sql").strip("```").strip()
-
-        print("Parsed SQL query:", sql_query)
-        # return {"sql_query": sql_query, "full_response": content}
-        return sql_query
+        response = response.message.content
+        sql_query_start = response.find("SQLQuery:")
+        if sql_query_start != -1:
+            response = response[sql_query_start:]
+            # TODO: move to removeprefix after Python 3.9+
+            if response.startswith("SQLQuery:"):
+                response = response[len("SQLQuery:") :]
+        sql_result_start = response.find("SQLResult:")
+        print(response[:sql_result_start])
+        if sql_result_start != -1:
+            response = response[:sql_result_start]
+        return response.strip().strip("```").strip()
 
     def predict(self, query):
-        
+
         query_preamble = (
             "All employees are uniquely identified by the field `employee_id` which exists in all tables except `courses_description`.\n"
             "They belong to different departments which is available in the field `department` given in the `employee_data_summary` table. \n"
@@ -201,9 +213,9 @@ class PeopleStrongDataAnalyzer:
             "In such queries, start off by firstly finding out all the employee IDs in a particular department. Then filter for `performance_score` for each of these individuals. Then repeat this for each department.\n"
             "Also you MUST not equate performance to course completion. Courses being completed have no effect on the performance of the employees.\n"
             "If any additional queries need to be run, please do so without exceeding the context length of the LLM. In case you think that the length will be exceeded, please break down the query into smaller bits and then combine the results at the end. You MUST run all possible queries and always return the results of running the queries.\n "
+            "For SQL queries resturn as SQLQuery and SQLResult\n"
             "Based on this information, please answer this query: "
         )
-
 
         full_query = f"{query_preamble}{query}"
         response = self.qp.run(query=full_query)
@@ -213,6 +225,4 @@ class PeopleStrongDataAnalyzer:
 # Flask app setup
 if __name__ == "__main__":
     analyze = PeopleStrongDataAnalyzer()
-    print(analyze.predict(
-        "How many employees have marriage anniversery in august"
-    ))
+    print(analyze.predict("Which employees have their marriage anniversary this month?"))
