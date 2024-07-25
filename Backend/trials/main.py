@@ -1,38 +1,9 @@
 from flask import Flask, jsonify, request, send_file
-import subprocess
 from flask_cors import CORS
+
 from chat import PeopleStrongDataAnalyzer
-from lida import Manager
-from llama_index.agent.openai import OpenAIAssistantAgent
+from visualize import Visualizer
 
-
-def visualization(user):
-    lida = Manager()  # palm, cohere ..
-    summary = lida.summarize("output.csv")
-    goals = lida.goals(summary, n=5)  # generate goals
-
-    agent = OpenAIAssistantAgent.from_new(
-        name="Goal decider",
-        instructions="""I already have the data. You just need to choose the goal whose visualization would ideally be the best way to depict 
-        the answer to the question and then give only the corresponding index number. Do not modify the goals. Just give me an index number
-        of whichever goal is the closest. Dont say anything else just give me a serial number as output.""",
-        instructions_prefix=f"You have the following options for choosing as a goal: \n{goals}",
-        model="gpt-4o",
-    )
-
-    index = agent.chat(
-        f"This is the question: {user}. You have to to give an index number of the goal which is simply better than others. the output format: a single integer and nothing else."
-    )
-
-    charts = lida.visualize(
-        summary=summary, goal=goals[int(str(index))], library="matplotlib"
-    )
-    instructions = [
-        "dont let labels overlap and make the entire graph have dimensions 300 by 300"
-    ]
-    charts = lida.edit(code=charts[0].code, summary=summary, instructions=instructions)
-
-    return charts[0]
 
 
 app = Flask(__name__)
@@ -69,13 +40,15 @@ def visualise():
         # Print received data for debugging
         print("Received data:", data)
         print("Type of data:", type(data["prompt"]))
+        visualize=Visualizer()
         if "prompt" in data:
             prompt = data["prompt"]
             print("hi this is the response step")
             prompting = f"""Visualize this data for me. This data was achieved from the query 
             {prompt}
             . Visualize it into a meaningful format so I can extract valuable insights from it."""
-            visualization(prompting).savefig("output.png")
+            chart=visualize.generate_visualization(prompt)
+            chart[0][0].savefig("output.png")
             return send_file("./output.png", mimetype="image/png")
         else:
             return jsonify({"error": "Prompt not provided"}), 400
