@@ -7,6 +7,9 @@ from flask_cors import CORS
 import sqlite3 as sql
 import csv
 import matplotlib
+from dotenv import load_dotenv
+
+load_dotenv()
 
 matplotlib.use("Agg")
 from dotenv import load_dotenv
@@ -124,7 +127,7 @@ class PeopleStrongDataAnalyzer:
                 "response_synthesis_prompt": response_synthesis_prompt,
                 "response_synthesis_llm": llm,
             },
-            verbose=True,
+            verbose=False,
         )
 
         # Setup query pipeline chain
@@ -201,6 +204,7 @@ class PeopleStrongDataAnalyzer:
         )
 
         full_query = f"{query_preamble}{query}"
+        
         response = self.qp.run(query=full_query)
         return str(response).strip("assistant:")
 

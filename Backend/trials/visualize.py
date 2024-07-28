@@ -3,6 +3,7 @@ from lida import Manager, TextGenerationConfig
 import os
 from dotenv import load_dotenv
 from typing import List
+import pickle
 
 load_dotenv()
 
@@ -114,10 +115,25 @@ class Visualizer:
         )
         # self.charts[index] = chart
         return chart
+    
+    def _save_charts(self, filename):
+        with open(filename, "wb") as file:
+            pickle.dump(self.charts, file)
+
+    def _load_charts(self, filename):
+        with open(filename, "rb") as file:
+            self.charts = pickle.load(file)
+        if not self.charts:
+            raise ValueError("No charts found in the file.")
 
 if __name__ == "__main__":
     visualize = Visualizer()
     chart=visualize.generate_visualization("Which employees have their wedding anniversary in august?"
     )
-    edited=visualize.edit_visualization(ind=0,instructions= ["change color to red","add a line across the graph"])
-    edited[0].savefig("output.png")
+    visualize._load_charts("charts.pkl")
+    edited = visualize.edit_visualization(ind=0, instructions=[ "Change the color of the plot to red","make line plot"])
+        
+        # Check if edited list is not empty before accessing its first element
+    if edited:
+        edited[0].savefig("output.png")
+        # send_file("./output.png", mimetype="image/png")
